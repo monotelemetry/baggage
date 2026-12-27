@@ -30,13 +30,13 @@ pub const MAX_MEMBERS: usize = 64;
 /// Maximum encoded field size in bytes, including separators and properties.
 pub const MAX_BYTES: usize = 8192;
 
-/// Why a snapshot cannot be sent as one W3C Baggage header.
+/// A W3C Baggage header encoding or decoding error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum HeaderError {
     /// A member or property key is empty or contains a non-token character.
     InvalidKey,
-    /// The snapshot contains more than 64 members.
+    /// The header contains more than 64 members.
     TooManyMembers,
     /// The encoded field value exceeds 8192 bytes.
     TooManyBytes,
@@ -57,46 +57,64 @@ impl std::error::Error for HeaderError {}
 impl Baggage {
     /// Decodes a single [W3C Baggage](https://www.w3.org/TR/baggage/) field value.
     ///
-    /// Uses the same limits and recovery rules as [`Self::from_headers`].
-    pub fn from_header(value: &str) -> Self {
+    /// # Errors
+    ///
+    /// Returns [`HeaderError`] if the field exceeds either limit in [`Self::from_headers`].
+    pub fn from_header(value: impl AsRef<[u8]>) -> Result<Self, HeaderError> {
         Self::from_headers([value])
     }
 
     /// Decodes repeated `baggage` field values in received order.
     ///
-    /// Reads up to 64 complete members and 8192 bytes, counting commas between fields.
     /// Malformed members, including invalid escapes and properties, consume input budget but
     /// are skipped. Invalid UTF-8 in percent-encoded bytes is replaced with `U+FFFD`.
     /// The last valid occurrence of a key supplies both its value and its properties.
     ///
+    /// # Errors
+    ///
+    /// Returns [`HeaderError`] if the combined input exceeds 64 members or 8192 bytes,
+    /// counting commas between fields. No partial snapshot is returned.
+    ///
     /// ```
     /// use baggage::Baggage;
     ///
-    /// let bag = Baggage::from_headers(["region=eu,broken", "job=load%20data;batch"]);
+    /// let bag = Baggage::from_headers(["region=eu,broken", "job=load%20data;batch"])?;
     /// assert_eq!(bag.get("job"), Some("load data"));
     /// assert_eq!(bag.to_header()?, "region=eu,job=load%20data;batch");
     /// # Ok::<(), baggage::HeaderError>(())
     /// ```
-    pub fn from_headers<'a>(values: impl IntoIterator<Item = &'a str>) -> Self {
+    pub fn from_headers(
+        values: impl IntoIterator<Item = impl AsRef<[u8]>>,
+    ) -> Result<Self, HeaderError> {
         let mut builder = Builder::new();
-        let members = values.into_iter().flat_map(|value| value.split(','));
         let mut bytes = 0;
-        for (index, raw) in members.take(MAX_MEMBERS).enumerate() {
-            bytes += raw.len() + usize::from(index != 0);
+        let mut members = 0;
+        for value in values {
+            let field = value.as_ref();
+            bytes += field.len() + usize::from(members != 0);
             if bytes > MAX_BYTES {
-                break;
+                return Err(HeaderError::TooManyBytes);
             }
-            if let Some(member) = parse_member(raw) {
-                builder.push(member);
+            for raw in field.split(|&byte| byte == b',') {
+                members += 1;
+                if members > MAX_MEMBERS {
+                    return Err(HeaderError::TooManyMembers);
+                }
+                if let Ok(raw) = str::from_utf8(raw)
+                    && let Some(member) = parse_member(raw)
+                {
+                    builder.push(member);
+                }
             }
         }
-        builder.finish()
+        Ok(builder.finish())
     }
 
     /// Encodes the complete snapshot as a `baggage` field value in insertion order.
     ///
     /// An empty snapshot produces an empty string. Omit the field in that case.
-    /// Values and property values are percent-encoded from UTF-8. Keys pass through unchanged.
+    /// Values and property values are percent-encoded from UTF-8, including `=` as `%3D`.
+    /// Keys pass through unchanged.
     ///
     /// # Errors
     ///
@@ -198,7 +216,7 @@ fn write_pair(out: &mut String, key: &str, value: Option<&str>) -> Result<(), He
     if let Some(value) = value {
         out.push('=');
         for byte in value.bytes() {
-            if is_literal(byte) {
+            if is_literal(byte) && byte != b'=' {
                 out.push(char::from(byte));
             } else {
                 const HEX: &[u8; 16] = b"0123456789ABCDEF";

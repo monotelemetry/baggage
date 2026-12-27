@@ -19,7 +19,7 @@ use baggage::Property;
 fn derived_snapshots_keep_their_sources_and_clear_replaced_properties() {
     static EMPTY: Baggage = Baggage::new();
     let key = String::from("id");
-    let source = Baggage::from_header("id=1;opaque,region=eu;source=edge");
+    let source = Baggage::from_header("id=1;opaque,region=eu;source=edge").unwrap();
     let updated = source.clone().with(&key, 2);
     let mut child = updated
         .clone()
@@ -43,7 +43,7 @@ fn derived_snapshots_keep_their_sources_and_clear_replaced_properties() {
 
 #[test]
 fn delta_updates_preserve_order_and_metadata_across_compaction() {
-    let source = Baggage::from_header("a=1;x,b=2;y,c=3;z,d=4;keep");
+    let source = Baggage::from_header("a=1;x,b=2;y,c=3;z,d=4;keep").unwrap();
     let first = source.with("a", 5);
     assert_eq!(first.properties("a"), Some([].as_slice()));
     let mut bag = first.clone().with("b", 6).with("a", 7);
@@ -56,7 +56,7 @@ fn delta_updates_preserve_order_and_metadata_across_compaction() {
     bag.insert("e", "9");
     bag.insert("f", "10");
     assert_eq!(bag.insert("e", "11").as_deref(), Some("9"));
-    let expected = Baggage::from_header("a=7,b=6,c=8,d=4;keep,e=11,f=10");
+    let expected = Baggage::from_header("a=7,b=6,c=8,d=4;keep,e=11,f=10").unwrap();
     bag.retain(|_, _| true);
     assert_eq!(bag, expected);
     assert!(bag.iter().eq(expected.iter()));
@@ -83,7 +83,7 @@ fn displayed_values_preserve_utf8_across_multiple_writes() {
 #[test]
 fn merging_preserves_wire_metadata_and_equality_ignores_member_order() {
     let mut bag = Baggage::from([("id", "1"), ("region", "eu")]);
-    let other = Baggage::from_header("job=read;batch,id=2;opaque;label=,env=dev");
+    let other = Baggage::from_header("job=read;batch,id=2;opaque;label=,env=dev").unwrap();
     bag.extend_from(&other);
     assert_eq!(
         bag.to_header().unwrap(),
@@ -91,14 +91,14 @@ fn merging_preserves_wire_metadata_and_equality_ignores_member_order() {
     );
     assert_eq!(
         bag,
-        Baggage::from_header("region=eu,job=read;batch,env=dev,id=2;opaque;label=")
+        Baggage::from_header("region=eu,job=read;batch,env=dev,id=2;opaque;label=").unwrap()
     );
     assert_ne!(bag, bag.clone().with("id", 2));
 }
 
 #[test]
 fn serde_round_trips_only_string_pairs_in_map_order() {
-    let bag = Baggage::from_header("id=1;opaque,job=load%20data");
+    let bag = Baggage::from_header("id=1;opaque,job=load%20data").unwrap();
     let json = serde_json::to_value(&bag).unwrap();
     assert_eq!(json, serde_json::json!({"id": "1", "job": "load data"}));
     assert_eq!(
@@ -113,7 +113,7 @@ fn serde_round_trips_only_string_pairs_in_map_order() {
 
 #[test]
 fn editing_a_snapshot_keeps_the_source_and_unrelated_metadata_intact() {
-    let source = Baggage::from_header("region=fr;origin=edge,id=r1;opaque,debug=yes");
+    let source = Baggage::from_header("region=fr;origin=edge,id=r1;opaque,debug=yes").unwrap();
     let mut child = source.clone();
     assert_eq!(child.insert("id", "r2").as_deref(), Some("r1"));
     assert_eq!(child.remove("debug").as_deref(), Some("yes"));
@@ -136,7 +136,7 @@ fn editing_a_snapshot_keeps_the_source_and_unrelated_metadata_intact() {
 
 #[test]
 fn borrowed_pairs_keep_insertion_order_and_leave_properties_intact() {
-    let bag = Baggage::from_header("env=prod;source=edge,Env=dev,env=stage;internal");
+    let bag = Baggage::from_header("env=prod;source=edge,Env=dev,env=stage;internal").unwrap();
     let mut pairs = Vec::new();
     for (key, value) in &bag {
         pairs.push((key, value));

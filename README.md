@@ -30,10 +30,10 @@ See the [design](DESIGN.md) for typed local fields, task and service boundaries,
 
 ## HTTP headers
 
-Read one `baggage` field with `Baggage::from_header` or pass repeated fields in order to `Baggage::from_headers`. Use `to_header` to encode a field value for the next request. Omit the field if the result is empty.
+Read a single field with `Baggage::from_header(value)?` or pass repeated fields in order to `Baggage::from_headers(values)?`. Both accept strings or raw bytes. Use `bag.to_header()?` to encode a field for the next request. Omit the field if the result is empty.
 
 - Keys are case-sensitive. The last valid value and its properties replace earlier occurrences without changing the key's position.
-- Incoming fields share a budget of 64 members and 8192 bytes, including separators. Parsing stops before the first member that exceeds the budget. Malformed members count toward the budget and are skipped individually.
+- Incoming fields share a budget of 64 members and 8192 bytes, including separators. Exceeding either limit returns a `HeaderError` for the entire input. Malformed members count toward the budget and are skipped individually.
 - Local strings are unrestricted. Encoding validates member and property names as HTTP tokens and percent-encodes values. Invalid keys and over-budget snapshots return a `HeaderError`, so the caller can select what to send.
 - Treat incoming fields as untrusted. Check both values and properties before logging or forwarding them. `retain` and `extend_from` keep each selected member's properties. Use `insert` or `with` to replace a value and clear its metadata.
 
