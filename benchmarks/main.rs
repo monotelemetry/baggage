@@ -32,12 +32,12 @@ fn main() {
         ("spans/properties", WITH_PROPERTIES),
     ] {
         measure(name, 80_000, || {
-            let request = Baggage::from_header(black_box(header));
+            let request = Baggage::from_header(black_box(header)).unwrap();
             collect_spans(&request);
         });
     }
     measure("span/incoming", 400_000, || {
-        let request = Baggage::from_header(black_box(PLAIN));
+        let request = Baggage::from_header(black_box(PLAIN)).unwrap();
         let collector = LocalCollector::start();
         drop(
             LocalSpan::enter_with_local_parent("import").with_properties(|| span_fields(&request)),
@@ -45,7 +45,7 @@ fn main() {
         black_box(collector.collect());
     });
     measure("forward", 400_000, || {
-        let request = Baggage::from_header(black_box(WITH_PROPERTIES));
+        let request = Baggage::from_header(black_box(WITH_PROPERTIES)).unwrap();
         let mut outgoing = request.clone();
         outgoing.insert("stage", "load data");
         black_box(outgoing.to_header().unwrap());

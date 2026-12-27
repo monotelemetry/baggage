@@ -1,5 +1,15 @@
 # Changelog
 
+## v0.0.3 (2026-12-27)
+
+### Breaking changes
+
+- `Baggage::from_header` and `Baggage::from_headers` return `Result<Baggage, HeaderError>`. They accept strings or raw bytes and reject over-limit input without returning a partial snapshot.
+
+### Encoding
+
+- Encode `=` in member and property values as `%3D`. Decoding accepts both forms.
+
 ## v0.0.2 (2026-12-26)
 
 ### Breaking changes

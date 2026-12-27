@@ -21,7 +21,8 @@ fn normalizes_whitespace_without_trimming_escaped_spaces() {
     let bag = Baggage::from_headers([
         " \tuser = Am%c3%a9lie ; flag\t ; label = ; label = a%3bb ",
         "token=a=b==, empty= , space=%20a+b%20",
-    ]);
+    ])
+    .unwrap();
 
     assert_eq!(bag.get("user"), Some("Amélie"));
     assert_eq!(
@@ -37,8 +38,22 @@ fn normalizes_whitespace_without_trimming_escaped_spaces() {
     assert_eq!(bag.get("space"), Some(" a+b "));
     assert_eq!(
         bag.to_header().unwrap(),
-        "user=Am%C3%A9lie;flag;label=;label=a%3Bb,token=a=b==,empty=,space=%20a+b%20"
+        "user=Am%C3%A9lie;flag;label=;label=a%3Bb,token=a%3Db%3D%3D,empty=,space=%20a+b%20"
     );
+}
+
+#[test]
+fn accepts_both_forms_of_equals_and_encodes_values_once() {
+    let encoded = "token=a%3Db%3D%3D;tag=x%3Dy;literal=%253D";
+    for input in ["token=a=b==;tag=x=y;literal=%253D", encoded] {
+        let bag = Baggage::from_header(input).unwrap();
+        assert_eq!(bag.get("token"), Some("a=b=="));
+        assert_eq!(
+            bag.properties("token").unwrap(),
+            [Property::new("tag", "x=y"), Property::new("literal", "%3D")]
+        );
+        assert_eq!(bag.to_header().unwrap(), encoded);
+    }
 }
 
 #[test]
@@ -55,7 +70,7 @@ fn escapes_delimiters_controls_and_unicode_once() {
         "x%2Cy=%252C%2C%3B%22%5C%0D%0A%00%F0%9F%92%BC;note=a%2Cb%3Bc%25"
     );
 
-    let parsed = Baggage::from_header(&header);
+    let parsed = Baggage::from_header(header).unwrap();
     assert_eq!(parsed.get("x%2Cy"), bag.get("x%2Cy"));
     assert_eq!(parsed.properties("x%2Cy"), bag.properties("x%2Cy"));
 }
@@ -79,14 +94,14 @@ fn rejects_malformed_members_without_losing_neighbors_or_prior_values() {
         "k=x;=v",
         "k=x;prop=%g0",
     ] {
-        let bag = Baggage::from_headers(["k=ok;old", invalid, "next=v"]);
+        let bag = Baggage::from_headers(["k=ok;old", invalid, "next=v"]).unwrap();
         assert_eq!(bag.to_header().unwrap(), "k=ok;old,next=v", "{invalid:?}");
     }
 }
 
 #[test]
 fn replaces_invalid_utf8_in_values_and_properties() {
-    let bag = Baggage::from_header("x=before%FFafter;note=%E2%82");
+    let bag = Baggage::from_header("x=before%FFafter;note=%E2%82").unwrap();
     assert_eq!(bag.get("x"), Some("before\u{fffd}after"));
     assert_eq!(
         bag.properties("x").unwrap(),
@@ -123,13 +138,20 @@ fn invalid_local_keys_cannot_introduce_header_fields_or_members() {
 fn counts_members_across_header_lines_before_deduplication() {
     let mut local: Baggage = (0..63).map(|i| (format!("k{i}"), "x")).collect();
     let first = local.to_header().unwrap();
-    let incoming = Baggage::from_headers([first.as_str(), "k0=replaced,extra=no"]);
+    let incoming = Baggage::from_headers([first.as_str(), "k0=replaced"]).unwrap();
     assert_eq!(incoming.get("k0"), Some("replaced"));
-    assert_eq!(incoming.get("extra"), None);
+    assert_eq!(
+        Baggage::from_headers([first.as_str(), "k0=replaced,extra=no"]),
+        Err(HeaderError::TooManyMembers)
+    );
 
     local.insert("last", "yes");
     let full = local.to_header().unwrap();
-    assert_eq!(Baggage::from_header(&full).get("last"), Some("yes"));
+    assert_eq!(Baggage::from_header(&full).unwrap(), local);
+    assert_eq!(
+        Baggage::from_header(format!("{full},broken")),
+        Err(HeaderError::TooManyMembers)
+    );
     local.insert("extra", "no");
     assert_eq!(local.to_header(), Err(HeaderError::TooManyMembers));
 }
@@ -139,12 +161,25 @@ fn counts_encoded_bytes_including_commas_and_properties_without_cutting_members(
     let first = format!("x={}", "a".repeat(8180));
     let second = "y=%20;p=1";
     let full = format!("{first},{second}");
-    assert_eq!(full.len(), 8192);
-    let mut bag = Baggage::from_headers([first.as_str(), second, "z=ignored"]);
+    assert_eq!(full.len(), baggage::MAX_BYTES);
+    let mut bag = Baggage::from_headers([first.as_str(), second]).unwrap();
     assert_eq!(bag.to_header().unwrap(), full);
-
+    assert_eq!(Baggage::from_header(full.as_bytes()).unwrap(), bag);
+    assert_eq!(
+        Baggage::from_header(format!("{full}2")),
+        Err(HeaderError::TooManyBytes)
+    );
+    assert_eq!(
+        Baggage::from_headers([first.as_str(), "y=%20;p=12"]),
+        Err(HeaderError::TooManyBytes)
+    );
     bag.insert_with_properties("y", " ", [Property::new("p", "12")]);
     assert_eq!(bag.to_header(), Err(HeaderError::TooManyBytes));
-    let oversized = Baggage::from_headers([first.as_str(), "y=%20;p=12"]);
-    assert_eq!(oversized.to_header().unwrap(), first);
+}
+
+#[test]
+fn raw_fields_skip_invalid_members_and_keep_the_last_valid_properties() {
+    let fields = [b"a=1;old,bad=\xff,broken".as_slice(), b"a=2;new,b=%FF"];
+    let bag = Baggage::from_headers(fields).unwrap();
+    assert_eq!(bag.to_header().unwrap(), "a=2;new,b=%EF%BF%BD");
 }
