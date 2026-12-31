@@ -69,6 +69,26 @@ fn delta_updates_preserve_order_and_metadata_across_compaction() {
 }
 
 #[test]
+fn branches_keep_their_own_replacements_and_properties() {
+    let base = Baggage::from_header("a=1;keep,b=2,c=3").unwrap();
+    let mut parent = base.with("d", 4).with("e", 5).with("b", 6);
+    parent.extend_from(&Baggage::from_header("d=7;shared").unwrap());
+
+    let mut child = parent.clone();
+    child.extend_from(&Baggage::from_header("d=8;child").unwrap());
+    assert_eq!(child.properties("d").unwrap(), [Property::flag("child")]);
+    assert_eq!(child.insert("d", "9").as_deref(), Some("8"));
+    child.extend([("f", "10")]);
+    assert_eq!(child.to_header().unwrap(), "a=1;keep,b=6,c=3,d=9,e=5,f=10");
+    assert_eq!(
+        parent.to_header().unwrap(),
+        "a=1;keep,b=6,c=3,d=7;shared,e=5"
+    );
+    assert_eq!(child.remove("b").as_deref(), Some("6"));
+    assert_eq!(child.get("b"), None);
+}
+
+#[test]
 fn displayed_values_preserve_utf8_across_multiple_writes() {
     let large = "界".repeat(86);
     let bag = Baggage::new()

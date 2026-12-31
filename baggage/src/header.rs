@@ -194,7 +194,7 @@ fn write_member(out: &mut String, member: &Member) -> Result<(), HeaderError> {
         out.push(',');
     }
     write_pair(out, member.key.as_str(), Some(member.value.as_str()))?;
-    for property in &member.properties {
+    for property in member.properties() {
         out.push(';');
         write_pair(out, &property.key, property.value.as_deref())?;
     }
@@ -215,11 +215,7 @@ fn parse_member(raw: &str) -> Option<Member> {
             None => Property::flag(parse_key(property)?.to_owned()),
         });
     }
-    Some(Member {
-        key: Text::from_str(key),
-        value,
-        properties: properties.into_boxed_slice(),
-    })
+    Some(Member::new(Text::from_str(key), value, properties))
 }
 
 fn parse_key(key: &str) -> Option<&str> {
