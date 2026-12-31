@@ -14,7 +14,7 @@
 
 [package]
 name = "baggage"
-version = "0.0.3"
+version = "0.0.4"
 
 documentation = "https://docs.rs/baggage"
 edition.workspace = true
