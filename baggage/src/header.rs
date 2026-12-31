@@ -22,7 +22,7 @@ use crate::Property;
 use crate::Text;
 
 /// The lowercase HTTP field name for W3C Baggage.
-pub const HEADER_NAME: &str = "baggage";
+pub const BAGGAGE: &str = "baggage";
 
 /// Maximum number of members in a W3C Baggage header.
 pub const MAX_MEMBERS: usize = 64;
@@ -59,9 +59,9 @@ impl Baggage {
     ///
     /// # Errors
     ///
-    /// Returns [`HeaderError`] if the field exceeds either limit in [`Self::from_headers`].
+    /// Returns [`HeaderError`] if the field exceeds either limit in [`Self::extract`].
     pub fn from_header(value: impl AsRef<[u8]>) -> Result<Self, HeaderError> {
-        Self::from_headers([value])
+        Self::extract([value])
     }
 
     /// Decodes repeated `baggage` field values in received order.
@@ -78,12 +78,12 @@ impl Baggage {
     /// ```
     /// use baggage::Baggage;
     ///
-    /// let bag = Baggage::from_headers(["region=eu,broken", "job=load%20data;batch"])?;
+    /// let bag = Baggage::extract(["region=eu,broken", "job=load%20data;batch"])?;
     /// assert_eq!(bag.get("job"), Some("load data"));
     /// assert_eq!(bag.to_header()?, "region=eu,job=load%20data;batch");
     /// # Ok::<(), baggage::HeaderError>(())
     /// ```
-    pub fn from_headers(
+    pub fn extract(
         values: impl IntoIterator<Item = impl AsRef<[u8]>>,
     ) -> Result<Self, HeaderError> {
         let mut builder = Builder::new();

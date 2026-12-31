@@ -14,16 +14,16 @@
 
 //! Carry a job ID through a worker thread and forward selected fields to a downstream service.
 
+use baggage::BAGGAGE;
 use baggage::Baggage;
-use baggage::HEADER_NAME;
 use baggage::HeaderError;
 
 fn main() -> Result<(), HeaderError> {
-    let mut job = Baggage::from_headers(["job_id=abc;batch", "queue=image%20jobs"])?;
+    let mut job = Baggage::extract(["job_id=abc;batch", "queue=image%20jobs"])?;
     job.insert("worker", "worker-3");
     let outgoing = std::thread::spawn(move || process(job)).join().unwrap()?;
     assert_eq!(outgoing, "job_id=abc;batch,stage=resize");
-    println!("{HEADER_NAME}: {outgoing}");
+    println!("{BAGGAGE}: {outgoing}");
     Ok(())
 }
 

@@ -42,7 +42,7 @@ use std::fmt::Write;
 use std::sync::Arc;
 
 mod header;
-pub use self::header::HEADER_NAME;
+pub use self::header::BAGGAGE;
 pub use self::header::HeaderError;
 pub use self::header::MAX_BYTES;
 pub use self::header::MAX_MEMBERS;

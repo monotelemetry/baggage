@@ -18,7 +18,7 @@ use baggage::Property;
 
 #[test]
 fn normalizes_whitespace_without_trimming_escaped_spaces() {
-    let bag = Baggage::from_headers([
+    let bag = Baggage::extract([
         " \tuser = Am%c3%a9lie ; flag\t ; label = ; label = a%3bb ",
         "token=a=b==, empty= , space=%20a+b%20",
     ])
@@ -94,7 +94,7 @@ fn rejects_malformed_members_without_losing_neighbors_or_prior_values() {
         "k=x;=v",
         "k=x;prop=%g0",
     ] {
-        let bag = Baggage::from_headers(["k=ok;old", invalid, "next=v"]).unwrap();
+        let bag = Baggage::extract(["k=ok;old", invalid, "next=v"]).unwrap();
         assert_eq!(bag.to_header().unwrap(), "k=ok;old,next=v", "{invalid:?}");
     }
 }
@@ -138,10 +138,10 @@ fn invalid_local_keys_cannot_introduce_header_fields_or_members() {
 fn counts_members_across_header_lines_before_deduplication() {
     let mut local: Baggage = (0..63).map(|i| (format!("k{i}"), "x")).collect();
     let first = local.to_header().unwrap();
-    let incoming = Baggage::from_headers([first.as_str(), "k0=replaced"]).unwrap();
+    let incoming = Baggage::extract([first.as_str(), "k0=replaced"]).unwrap();
     assert_eq!(incoming.get("k0"), Some("replaced"));
     assert_eq!(
-        Baggage::from_headers([first.as_str(), "k0=replaced,extra=no"]),
+        Baggage::extract([first.as_str(), "k0=replaced,extra=no"]),
         Err(HeaderError::TooManyMembers)
     );
 
@@ -162,7 +162,7 @@ fn counts_encoded_bytes_including_commas_and_properties_without_cutting_members(
     let second = "y=%20;p=1";
     let full = format!("{first},{second}");
     assert_eq!(full.len(), baggage::MAX_BYTES);
-    let mut bag = Baggage::from_headers([first.as_str(), second]).unwrap();
+    let mut bag = Baggage::extract([first.as_str(), second]).unwrap();
     assert_eq!(bag.to_header().unwrap(), full);
     assert_eq!(Baggage::from_header(full.as_bytes()).unwrap(), bag);
     assert_eq!(
@@ -170,7 +170,7 @@ fn counts_encoded_bytes_including_commas_and_properties_without_cutting_members(
         Err(HeaderError::TooManyBytes)
     );
     assert_eq!(
-        Baggage::from_headers([first.as_str(), "y=%20;p=12"]),
+        Baggage::extract([first.as_str(), "y=%20;p=12"]),
         Err(HeaderError::TooManyBytes)
     );
     bag.insert_with_properties("y", " ", [Property::new("p", "12")]);
@@ -180,7 +180,7 @@ fn counts_encoded_bytes_including_commas_and_properties_without_cutting_members(
 #[test]
 fn raw_fields_skip_invalid_members_and_keep_the_last_valid_properties() {
     let fields = [b"a=1;old,bad=\xff,broken".as_slice(), b"a=2;new,b=%FF"];
-    let bag = Baggage::from_headers(fields).unwrap();
+    let bag = Baggage::extract(fields).unwrap();
     assert_eq!(bag.to_header().unwrap(), "a=2;new,b=%EF%BF%BD");
 }
 
