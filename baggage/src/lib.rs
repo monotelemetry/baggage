@@ -42,6 +42,10 @@ use std::fmt::Write;
 use std::sync::Arc;
 
 mod header;
+
+#[cfg(feature = "propagation")]
+/// Receives and forwards Baggage through task-local scopes.
+pub mod propagation;
 pub use self::header::BAGGAGE;
 pub use self::header::HeaderError;
 pub use self::header::MAX_BYTES;

@@ -6,6 +6,7 @@ version = 4
 name = "baggage"
 version = "0.0.4"
 dependencies = [
+ "scopes",
  "serde",
 ]
 
@@ -298,6 +299,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
+name = "scopes"
+version = "0.0.2"
+source = "git+https://github.com/monotelemetry/scopes?rev=bd70703ba00ced1ce326f386e2463c781ba02838#bd70703ba00ced1ce326f386e2463c781ba02838"
+
+[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -374,6 +380,7 @@ name = "tests-integration"
 version = "0.0.0"
 dependencies = [
  "baggage",
+ "scopes",
  "serde_json",
 ]
 

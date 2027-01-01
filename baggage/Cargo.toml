@@ -36,9 +36,11 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
+propagation = ["dep:scopes"]
 serde = ["dep:serde"]
 
 [dependencies]
+scopes = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 
 [lints]

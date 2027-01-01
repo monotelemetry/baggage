@@ -24,6 +24,8 @@ fn main() -> Result<(), HeaderError> {
 }
 ```
 
+Enable `propagation` to bind snapshots to `scopes`, read `Baggage::current()` and use `propagation::receive` and `propagation::inject` in an adapter. All participants must share one version of `baggage` and `scopes`.
+
 Enable the optional `serde` feature to serialize and deserialize string key-value maps without wire properties.
 
 See the [design](DESIGN.md) for typed local fields, task and service boundaries, and how to select separate fields for logs, spans and outgoing requests.
