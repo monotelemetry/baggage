@@ -22,7 +22,7 @@ use crate::Property;
 use crate::Text;
 
 /// The lowercase HTTP field name for W3C Baggage.
-pub const HEADER_NAME: &str = "baggage";
+pub const BAGGAGE: &str = "baggage";
 
 /// Maximum number of members in a W3C Baggage header.
 pub const MAX_MEMBERS: usize = 64;
@@ -59,9 +59,9 @@ impl Baggage {
     ///
     /// # Errors
     ///
-    /// Returns [`HeaderError`] if the field exceeds either limit in [`Self::from_headers`].
+    /// Returns [`HeaderError`] if the field exceeds either limit in [`Self::extract`].
     pub fn from_header(value: impl AsRef<[u8]>) -> Result<Self, HeaderError> {
-        Self::from_headers([value])
+        Self::extract([value])
     }
 
     /// Decodes repeated `baggage` field values in received order.
@@ -78,12 +78,12 @@ impl Baggage {
     /// ```
     /// use baggage::Baggage;
     ///
-    /// let bag = Baggage::from_headers(["region=eu,broken", "job=load%20data;batch"])?;
+    /// let bag = Baggage::extract(["region=eu,broken", "job=load%20data;batch"])?;
     /// assert_eq!(bag.get("job"), Some("load data"));
     /// assert_eq!(bag.to_header()?, "region=eu,job=load%20data;batch");
     /// # Ok::<(), baggage::HeaderError>(())
     /// ```
-    pub fn from_headers(
+    pub fn extract(
         values: impl IntoIterator<Item = impl AsRef<[u8]>>,
     ) -> Result<Self, HeaderError> {
         let mut builder = Builder::new();
@@ -126,18 +126,79 @@ impl Baggage {
         }
         let mut out = String::new();
         for i in 0..self.len() {
-            let member = self.member_at(i);
-            if !out.is_empty() {
-                out.push(',');
-            }
-            write_pair(&mut out, member.key.as_str(), Some(member.value.as_str()))?;
-            for property in &member.properties {
-                out.push(';');
-                write_pair(&mut out, &property.key, property.value.as_deref())?;
-            }
+            write_member(&mut out, self.member_at(i))?;
         }
         Ok(out)
     }
+
+    /// Appends missing members to existing field values, preserving their original spelling and
+    /// order. Skips local keys that cannot appear in a header. Returns `None` to leave the
+    /// fields untouched when there is no change, the input contains unsafe bytes, or the result
+    /// cannot be encoded within the wire limits.
+    ///
+    /// ```
+    /// use baggage::Baggage;
+    ///
+    /// let local = Baggage::from([("region", "east"), ("file_id", "F42")]);
+    /// let merged = local.merge_headers(["region=west;edge"]).unwrap();
+    /// assert_eq!(merged, "region=west;edge,file_id=F42");
+    /// assert_eq!(local.merge_headers([merged]), None);
+    /// ```
+    pub fn merge_headers(
+        &self,
+        values: impl IntoIterator<Item = impl AsRef<[u8]>>,
+    ) -> Option<String> {
+        let mut out = String::new();
+        let mut multiple = false;
+        for value in values {
+            let field = value.as_ref();
+            if field.is_empty() {
+                continue;
+            }
+            if !out.is_empty() {
+                out.push(',');
+                multiple = true;
+            }
+            if out.len() + field.len() > MAX_BYTES
+                || !field.iter().all(|byte| matches!(byte, b'\t' | b' '..=b'~'))
+            {
+                return None;
+            }
+            out.push_str(str::from_utf8(field).ok()?);
+        }
+        let existing = Self::from_header(&out).ok()?;
+        let mut count = if out.is_empty() {
+            0
+        } else {
+            out.split(',').count()
+        };
+        let original_len = out.len();
+        for i in 0..self.len() {
+            let member = self.member_at(i);
+            let key = member.key.as_str();
+            if !is_token(key) || existing.get(key).is_some() {
+                continue;
+            }
+            count += 1;
+            if count > MAX_MEMBERS {
+                return None;
+            }
+            write_member(&mut out, member).ok()?;
+        }
+        (multiple || out.len() != original_len).then_some(out)
+    }
+}
+
+fn write_member(out: &mut String, member: &Member) -> Result<(), HeaderError> {
+    if !out.is_empty() {
+        out.push(',');
+    }
+    write_pair(out, member.key.as_str(), Some(member.value.as_str()))?;
+    for property in member.properties() {
+        out.push(';');
+        write_pair(out, &property.key, property.value.as_deref())?;
+    }
+    Ok(())
 }
 
 fn parse_member(raw: &str) -> Option<Member> {
@@ -154,11 +215,7 @@ fn parse_member(raw: &str) -> Option<Member> {
             None => Property::flag(parse_key(property)?.to_owned()),
         });
     }
-    Some(Member {
-        key: Text::from_str(key),
-        value,
-        properties: properties.into_boxed_slice(),
-    })
+    Some(Member::new(Text::from_str(key), value, properties))
 }
 
 fn parse_key(key: &str) -> Option<&str> {

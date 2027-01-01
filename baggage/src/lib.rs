@@ -42,7 +42,11 @@ use std::fmt::Write;
 use std::sync::Arc;
 
 mod header;
-pub use self::header::HEADER_NAME;
+
+#[cfg(feature = "propagation")]
+/// Receives and forwards Baggage through task-local scopes.
+pub mod propagation;
+pub use self::header::BAGGAGE;
 pub use self::header::HeaderError;
 pub use self::header::MAX_BYTES;
 pub use self::header::MAX_MEMBERS;
@@ -73,7 +77,7 @@ impl PartialEq for Baggage {
             || (self.len() == other.len()
                 && (0..self.len()).all(|i| {
                     let m = self.member_at(i);
-                    other.member(m.key.as_bytes()).is_some_and(|n| {
+                    other.find(m.key.as_bytes()).is_some_and(|(_, n)| {
                         m.value.as_bytes() == n.value.as_bytes() && m.properties == n.properties
                     })
                 }))
@@ -86,15 +90,27 @@ impl Eq for Baggage {}
 struct Member {
     key: Text,
     value: Text,
-    properties: Box<[Property]>,
+    properties: Option<Arc<[Property]>>,
 }
 
 impl Member {
+    fn new(key: Text, value: Text, properties: Vec<Property>) -> Self {
+        Self {
+            key,
+            value,
+            properties: (!properties.is_empty()).then(|| Arc::from(properties)),
+        }
+    }
+
+    fn properties(&self) -> &[Property] {
+        self.properties.as_deref().unwrap_or_default()
+    }
+
     fn displayed(key: impl AsRef<str>, value: impl fmt::Display) -> Self {
         Self {
             key: Text::from_str(key.as_ref()),
             value: Text::from_display(&value),
-            properties: Box::default(),
+            properties: None,
         }
     }
 
@@ -104,7 +120,7 @@ impl Member {
         Self {
             key: Text::from_cow(key.into()),
             value: Text::from_cow(value.into()),
-            properties: Box::default(),
+            properties: None,
         }
     }
 }
@@ -120,53 +136,14 @@ fn upsert(entries: &mut Vec<Member>, member: Member) {
     }
 }
 
-const MAX_CHANGES: usize = 2;
+const MAX_DEPTH: usize = 4;
 
-#[derive(Clone, Debug)]
-struct Change {
-    index: usize,
-    member: Member,
-}
-
-#[derive(Clone, Debug)]
 struct Delta {
-    base: Arc<[Member]>,
-    changes: [Option<Change>; MAX_CHANGES],
+    base: Baggage,
+    member: Member,
+    index: usize,
     len: usize,
-}
-
-impl Delta {
-    fn member_at(&self, index: usize) -> &Member {
-        self.changes
-            .iter()
-            .flatten()
-            .find(|c| c.index == index)
-            .map_or_else(|| &self.base[index], |c| &c.member)
-    }
-
-    fn try_apply(&mut self, member: Member) -> Result<(), Member> {
-        let key = member.key.as_bytes();
-        if let Some(change) = self
-            .changes
-            .iter_mut()
-            .flatten()
-            .find(|c| c.member.key.as_bytes() == key)
-        {
-            change.member = member;
-            return Ok(());
-        }
-        let Some(slot) = self.changes.iter_mut().find(|slot| slot.is_none()) else {
-            return Err(member);
-        };
-        let index = self
-            .base
-            .iter()
-            .position(|m| m.key.as_bytes() == key)
-            .unwrap_or(self.len);
-        *slot = Some(Change { index, member });
-        self.len = self.len.max(index + 1);
-        Ok(())
-    }
+    depth: usize,
 }
 
 #[derive(Clone, Default)]
@@ -395,21 +372,22 @@ impl Baggage {
         match &self.storage {
             Storage::Empty => unreachable!(),
             Storage::Flat(entries) => &entries[index],
-            Storage::Delta(delta) => delta.member_at(index),
+            Storage::Delta(delta) if delta.index == index => &delta.member,
+            Storage::Delta(delta) => delta.base.member_at(index),
         }
     }
 
-    fn member(&self, key: &[u8]) -> Option<&Member> {
+    fn find(&self, key: &[u8]) -> Option<(usize, &Member)> {
         match &self.storage {
             Storage::Empty => None,
-            Storage::Flat(entries) => entries.iter().find(|m| m.key.as_bytes() == key),
-            Storage::Delta(delta) => delta
-                .changes
+            Storage::Flat(entries) => entries
                 .iter()
-                .flatten()
-                .map(|c| &c.member)
-                .find(|m| m.key.as_bytes() == key)
-                .or_else(|| delta.base.iter().find(|m| m.key.as_bytes() == key)),
+                .enumerate()
+                .find(|(_, m)| m.key.as_bytes() == key),
+            Storage::Delta(delta) if delta.member.key.as_bytes() == key => {
+                Some((delta.index, &delta.member))
+            }
+            Storage::Delta(delta) => delta.base.find(key),
         }
     }
 
@@ -429,12 +407,12 @@ impl Baggage {
 
     /// Returns the decoded value for `key`, if present.
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.member(key.as_bytes()).map(|m| m.value.as_str())
+        self.find(key.as_bytes()).map(|(_, m)| m.value.as_str())
     }
 
     /// Returns the properties in wire order, or `None` when the key is absent.
     pub fn properties(&self, key: &str) -> Option<&[Property]> {
-        self.member(key.as_bytes()).map(|m| m.properties.as_ref())
+        self.find(key.as_bytes()).map(|(_, m)| m.properties())
     }
 
     /// Returns a snapshot with `key` set to the displayed value, clearing its properties.
@@ -445,84 +423,79 @@ impl Baggage {
     }
 
     fn set_member(&mut self, member: Member) {
-        if let Storage::Flat(entries) = &mut self.storage
-            && let Some(entries) = Arc::get_mut(entries)
-            && let Some(entry) = entries
-                .iter_mut()
-                .find(|m| m.key.as_bytes() == member.key.as_bytes())
-        {
-            *entry = member;
-            return;
-        }
-        let member = if let Storage::Delta(delta) = &mut self.storage
-            && let Some(delta) = Arc::get_mut(delta)
-        {
-            match delta.try_apply(member) {
-                Ok(()) => return,
-                Err(member) => member,
-            }
-        } else {
-            member
-        };
         let key = member.key.as_bytes();
-        let entries = match &self.storage {
-            Storage::Empty => Arc::from([member]),
-            Storage::Flat(entries) if entries.len() <= MAX_CHANGES => match entries.as_ref() {
-                [a] if a.key.as_bytes() == key => Arc::from([member]),
-                [a] => Arc::from([a.clone(), member]),
-                [a, b] if a.key.as_bytes() == key => Arc::from([member, b.clone()]),
-                [a, b] if b.key.as_bytes() == key => Arc::from([a.clone(), member]),
-                [a, b] => Arc::from([a.clone(), b.clone(), member]),
-                _ => unreachable!(),
-            },
-            _ => {
-                *self = self.update_members(std::iter::once(member));
+        let depth = match &mut self.storage {
+            Storage::Empty => {
+                self.storage = Storage::Flat(Arc::from([member]));
                 return;
             }
+            Storage::Flat(entries) => {
+                if let Some(entries) = Arc::get_mut(entries)
+                    && let Some(entry) = entries.iter_mut().find(|m| m.key.as_bytes() == key)
+                {
+                    *entry = member;
+                    return;
+                }
+                if entries.len() <= 2 {
+                    *entries = match entries.as_ref() {
+                        [a] if a.key.as_bytes() == key => Arc::from([member]),
+                        [a] => Arc::from([a.clone(), member]),
+                        [a, b] if a.key.as_bytes() == key => Arc::from([member, b.clone()]),
+                        [a, b] if b.key.as_bytes() == key => Arc::from([a.clone(), member]),
+                        [a, b] => Arc::from([a.clone(), b.clone(), member]),
+                        _ => unreachable!(),
+                    };
+                    return;
+                }
+                0
+            }
+            Storage::Delta(delta) if delta.member.key.as_bytes() == key => {
+                if let Some(head) = Arc::get_mut(delta) {
+                    head.member = member;
+                } else {
+                    *delta = Arc::new(Delta {
+                        base: delta.base.clone(),
+                        index: delta.index,
+                        len: delta.len,
+                        depth: delta.depth,
+                        member,
+                    });
+                }
+                return;
+            }
+            Storage::Delta(delta) => delta.depth,
         };
-        self.storage = Storage::Flat(entries);
+        if depth == MAX_DEPTH {
+            self.compact(std::iter::once(member));
+            return;
+        }
+        let len = self.len();
+        let index = self.find(key).map_or(len, |(index, _)| index);
+        self.storage = Storage::Delta(Arc::new(Delta {
+            base: std::mem::take(self),
+            member,
+            index,
+            len: len.max(index + 1),
+            depth: depth + 1,
+        }));
     }
 
-    fn update_members(&self, iter: impl IntoIterator<Item = Member>) -> Self {
-        let mut iter = iter.into_iter();
-        let Some(first) = iter.next() else {
-            return self.clone();
+    fn extend_members(&mut self, mut members: impl Iterator<Item = Member>) {
+        let Some(first) = members.next() else { return };
+        let Some(second) = members.next() else {
+            self.set_member(first);
+            return;
         };
-        let mut iter = std::iter::once(first).chain(iter);
-        let mut delta = match &self.storage {
-            Storage::Flat(base) if base.len() > MAX_CHANGES => Delta {
-                base: base.clone(),
-                changes: [const { None }; MAX_CHANGES],
-                len: base.len(),
-            },
-            Storage::Delta(delta) => (**delta).clone(),
-            _ => {
-                let mut builder = Builder::new();
-                for i in 0..self.len() {
-                    builder.push(self.member_at(i).clone());
-                }
-                for member in iter {
-                    builder.push(member);
-                }
-                return builder.finish();
-            }
-        };
-        while let Some(member) = iter.next() {
-            if let Err(member) = delta.try_apply(member) {
-                let mut entries = Vec::with_capacity(delta.len + 1 + iter.size_hint().0);
-                entries.extend((0..delta.len).map(|i| delta.member_at(i).clone()));
-                upsert(&mut entries, member);
-                for member in iter {
-                    upsert(&mut entries, member);
-                }
-                return Self {
-                    storage: Storage::Flat(Arc::from(entries)),
-                };
-            }
+        self.compact([first, second].into_iter().chain(members));
+    }
+
+    fn compact(&mut self, members: impl Iterator<Item = Member>) {
+        let mut entries = Vec::with_capacity(self.len() + members.size_hint().0);
+        entries.extend((0..self.len()).map(|i| self.member_at(i).clone()));
+        for member in members {
+            upsert(&mut entries, member);
         }
-        Self {
-            storage: Storage::Delta(Arc::new(delta)),
-        }
+        self.storage = Storage::Flat(Arc::from(entries));
     }
 
     /// Copies values and properties from `other`, replacing existing keys in place and
@@ -535,7 +508,7 @@ impl Baggage {
             *self = other.clone();
             return;
         }
-        *self = self.update_members((0..other.len()).map(|i| other.member_at(i).clone()));
+        self.extend_members((0..other.len()).map(|i| other.member_at(i).clone()));
     }
 
     /// Sets a value, clearing any previous properties and returning the previous value.
@@ -572,19 +545,19 @@ impl Baggage {
         properties: impl IntoIterator<Item = Property>,
     ) -> Option<Cow<'static, str>> {
         let key = Text::from_cow(key.into());
-        let previous = self.member(key.as_bytes()).map(|m| m.value.to_cow());
-        self.set_member(Member {
+        let previous = self.find(key.as_bytes()).map(|(_, m)| m.value.to_cow());
+        self.set_member(Member::new(
             key,
-            value: Text::from_cow(value.into()),
-            properties: properties.into_iter().collect(),
-        });
+            Text::from_cow(value.into()),
+            properties.into_iter().collect(),
+        ));
         previous
     }
 
     /// Removes a member and its properties, returning the previous value.
     pub fn remove(&mut self, key: &str) -> Option<Cow<'static, str>> {
-        let pos = (0..self.len()).find(|&i| self.member_at(i).key.as_bytes() == key.as_bytes())?;
-        let value = self.member_at(pos).value.to_cow();
+        let (pos, member) = self.find(key.as_bytes())?;
+        let value = member.value.to_cow();
         self.storage = if self.len() == 1 {
             Storage::Empty
         } else {
@@ -659,7 +632,7 @@ where
     V: Into<Cow<'static, str>>,
 {
     fn extend<T: IntoIterator<Item = (K, V)>>(&mut self, pairs: T) {
-        *self = self.update_members(pairs.into_iter().map(Member::from_pair));
+        self.extend_members(pairs.into_iter().map(Member::from_pair));
     }
 }
 
@@ -753,7 +726,7 @@ impl<'de> serde::Deserialize<'de> for Baggage {
                     builder.push(Member {
                         key,
                         value,
-                        properties: Box::default(),
+                        properties: None,
                     });
                 }
                 Ok(builder.finish())

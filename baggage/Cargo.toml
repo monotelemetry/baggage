@@ -14,7 +14,7 @@
 
 [package]
 name = "baggage"
-version = "0.0.3"
+version = "0.0.4"
 
 documentation = "https://docs.rs/baggage"
 edition.workspace = true
@@ -36,9 +36,11 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [features]
+propagation = ["dep:scopes"]
 serde = ["dep:serde"]
 
 [dependencies]
+scopes = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 
 [lints]

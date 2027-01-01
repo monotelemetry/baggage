@@ -24,13 +24,15 @@ fn main() -> Result<(), HeaderError> {
 }
 ```
 
+Enable `propagation` to bind snapshots to `scopes`, read `Baggage::current()` and use `propagation::receive` and `propagation::inject` in an adapter. All participants must share one version of `baggage` and `scopes`.
+
 Enable the optional `serde` feature to serialize and deserialize string key-value maps without wire properties.
 
 See the [design](DESIGN.md) for typed local fields, task and service boundaries, and how to select separate fields for logs, spans and outgoing requests.
 
 ## HTTP headers
 
-Read a single field with `Baggage::from_header(value)?` or pass repeated fields in order to `Baggage::from_headers(values)?`. Both accept strings or raw bytes. Use `bag.to_header()?` to encode a field for the next request. Omit the field if the result is empty.
+Read a single field with `Baggage::from_header(value)?` or pass repeated fields in order to `Baggage::extract(values)?`. Both accept strings or raw bytes. Use `bag.to_header()?` to encode a field for the next request. Omit the field if the result is empty.
 
 - Keys are case-sensitive. The last valid value and its properties replace earlier occurrences without changing the key's position.
 - Incoming fields share a budget of 64 members and 8192 bytes, including separators. Exceeding either limit returns a `HeaderError` for the entire input. Malformed members count toward the budget and are skipped individually.

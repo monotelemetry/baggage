@@ -18,7 +18,7 @@ use baggage::Property;
 
 #[test]
 fn normalizes_whitespace_without_trimming_escaped_spaces() {
-    let bag = Baggage::from_headers([
+    let bag = Baggage::extract([
         " \tuser = Am%c3%a9lie ; flag\t ; label = ; label = a%3bb ",
         "token=a=b==, empty= , space=%20a+b%20",
     ])
@@ -94,7 +94,7 @@ fn rejects_malformed_members_without_losing_neighbors_or_prior_values() {
         "k=x;=v",
         "k=x;prop=%g0",
     ] {
-        let bag = Baggage::from_headers(["k=ok;old", invalid, "next=v"]).unwrap();
+        let bag = Baggage::extract(["k=ok;old", invalid, "next=v"]).unwrap();
         assert_eq!(bag.to_header().unwrap(), "k=ok;old,next=v", "{invalid:?}");
     }
 }
@@ -138,10 +138,10 @@ fn invalid_local_keys_cannot_introduce_header_fields_or_members() {
 fn counts_members_across_header_lines_before_deduplication() {
     let mut local: Baggage = (0..63).map(|i| (format!("k{i}"), "x")).collect();
     let first = local.to_header().unwrap();
-    let incoming = Baggage::from_headers([first.as_str(), "k0=replaced"]).unwrap();
+    let incoming = Baggage::extract([first.as_str(), "k0=replaced"]).unwrap();
     assert_eq!(incoming.get("k0"), Some("replaced"));
     assert_eq!(
-        Baggage::from_headers([first.as_str(), "k0=replaced,extra=no"]),
+        Baggage::extract([first.as_str(), "k0=replaced,extra=no"]),
         Err(HeaderError::TooManyMembers)
     );
 
@@ -162,7 +162,7 @@ fn counts_encoded_bytes_including_commas_and_properties_without_cutting_members(
     let second = "y=%20;p=1";
     let full = format!("{first},{second}");
     assert_eq!(full.len(), baggage::MAX_BYTES);
-    let mut bag = Baggage::from_headers([first.as_str(), second]).unwrap();
+    let mut bag = Baggage::extract([first.as_str(), second]).unwrap();
     assert_eq!(bag.to_header().unwrap(), full);
     assert_eq!(Baggage::from_header(full.as_bytes()).unwrap(), bag);
     assert_eq!(
@@ -170,7 +170,7 @@ fn counts_encoded_bytes_including_commas_and_properties_without_cutting_members(
         Err(HeaderError::TooManyBytes)
     );
     assert_eq!(
-        Baggage::from_headers([first.as_str(), "y=%20;p=12"]),
+        Baggage::extract([first.as_str(), "y=%20;p=12"]),
         Err(HeaderError::TooManyBytes)
     );
     bag.insert_with_properties("y", " ", [Property::new("p", "12")]);
@@ -180,6 +180,85 @@ fn counts_encoded_bytes_including_commas_and_properties_without_cutting_members(
 #[test]
 fn raw_fields_skip_invalid_members_and_keep_the_last_valid_properties() {
     let fields = [b"a=1;old,bad=\xff,broken".as_slice(), b"a=2;new,b=%FF"];
-    let bag = Baggage::from_headers(fields).unwrap();
+    let bag = Baggage::extract(fields).unwrap();
     assert_eq!(bag.to_header().unwrap(), "a=2;new,b=%EF%BF%BD");
+}
+
+#[test]
+fn merge_preserves_existing_fields_and_encodes_only_missing_keys() {
+    let bag = Baggage::from_header("query_id=q=1%2C2;flag;a=b=c,project_id=p1,user_id=U2").unwrap();
+    let existing = [
+        "app=web=1;v=x=y,user_id=U1".as_bytes(),
+        "user_id = U7;first".as_bytes(),
+    ];
+    let merged = bag.merge_headers(existing).unwrap();
+    assert_eq!(
+        merged,
+        "app=web=1;v=x=y,user_id=U1,user_id = U7;first,query_id=q%3D1%2C2;flag;a=b%3Dc,project_id=p1"
+    );
+    assert_eq!(bag.merge_headers([merged.as_bytes()]), None);
+    let raw = "app=web=1;v=x=y,user_id=U1,user_id = U7;first";
+    assert_eq!(Baggage::new().merge_headers(existing).as_deref(), Some(raw));
+    let conflict = Baggage::new().with("user_id", "other");
+    assert_eq!(conflict.merge_headers(existing).as_deref(), Some(raw));
+    assert_eq!(conflict.merge_headers([raw.as_bytes()]), None);
+    assert_eq!(
+        bag.merge_headers([b"user_id="]).unwrap(),
+        "user_id=,query_id=q%3D1%2C2;flag;a=b%3Dc,project_id=p1"
+    );
+    for invalid in [b"\xff".as_slice(), b"bad=one\r\n"] {
+        assert_eq!(bag.merge_headers([invalid]), None);
+    }
+    assert_eq!(Baggage::new().merge_headers([] as [&str; 0]), None);
+}
+
+#[test]
+fn merge_skips_invalid_local_keys_without_losing_other_members() {
+    let local = Baggage::from_header("file_id=F42;flag")
+        .unwrap()
+        .with("bad key", "private")
+        .with("a,b", "private")
+        .with("tenant", "T1");
+    assert_eq!(
+        local.merge_headers([] as [&str; 0]).unwrap(),
+        "file_id=F42;flag,tenant=T1"
+    );
+    let merged = local.merge_headers([b"tenant=T2;existing"]).unwrap();
+    assert_eq!(merged, "tenant=T2;existing,file_id=F42;flag");
+    assert_eq!(local.merge_headers([merged.as_bytes()]), None);
+    assert_eq!(local.get("bad key"), Some("private"));
+    assert_eq!(
+        Baggage::new()
+            .with("bad key", "x")
+            .merge_headers([] as [&str; 0]),
+        None
+    );
+}
+
+#[test]
+fn merge_leaves_existing_fields_untouched_when_the_merge_exceeds_either_limit() {
+    let bag = Baggage::new().with("b", "2").with("a", "=");
+    let existing: Baggage = (0..63).map(|i| (format!("k{i}"), "x")).collect();
+    let full = existing.to_header().unwrap();
+    assert_eq!(bag.merge_headers([full.as_bytes()]), None);
+
+    let duplicates = "x=1,".repeat(63) + "x=1";
+    assert_eq!(bag.merge_headers([duplicates.as_bytes()]), None);
+    let existing = format!("k={}", "a".repeat(baggage::MAX_BYTES - 6));
+    assert_eq!(bag.merge_headers([existing.as_bytes()]), None);
+    let fits = Baggage::new().with("b", "2");
+    assert_eq!(
+        fits.merge_headers([existing.as_bytes()]).unwrap(),
+        format!("{existing},b=2")
+    );
+}
+
+#[test]
+fn merge_never_sends_partial_baggage_on_encoding_errors() {
+    let mut bag = Baggage::new().with("a", "1");
+    bag.insert_with_properties("b", "", [Property::flag("bad key")]);
+    assert_eq!(bag.merge_headers([] as [&str; 0]), None);
+    assert_eq!(bag.merge_headers([b"existing=ok"]), None);
+    bag.insert("b", " ".repeat(2800));
+    assert_eq!(bag.merge_headers([] as [&str; 0]), None);
 }

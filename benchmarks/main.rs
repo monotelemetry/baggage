@@ -44,6 +44,15 @@ fn main() {
         );
         black_box(collector.collect());
     });
+    let base = Baggage::from_header(WITH_PROPERTIES).unwrap();
+    measure("snapshot/derive", 400_000, || {
+        let branch = black_box(&base)
+            .clone()
+            .with("stage", "read")
+            .with("batch", 42)
+            .with("item", 7);
+        black_box(branch);
+    });
     measure("forward", 400_000, || {
         let request = Baggage::from_header(black_box(WITH_PROPERTIES)).unwrap();
         let mut outgoing = request.clone();
