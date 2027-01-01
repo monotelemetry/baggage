@@ -35,3 +35,11 @@ fn merge_preserves_local_fields_and_restores_the_outer_binding() {
     }
     assert_eq!(Baggage::current().get("file"), None);
 }
+
+#[test]
+fn combine_repeated_headers_without_a_local_binding() {
+    let scope = Scope::new();
+    let (_, header) = propagation::inject(&scope, |_| [b"a=1".as_slice(), b"b=2;flag"]).unwrap();
+    assert_eq!(header, "a=1,b=2;flag");
+    assert!(propagation::inject(&scope, |_| [header.as_bytes()]).is_none());
+}

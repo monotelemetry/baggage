@@ -67,8 +67,7 @@ pub fn inject<'a, 's, I>(
 where
     I: IntoIterator<Item = &'a [u8]>,
 {
-    scope
-        .get(&CURRENT)?
+    Baggage::from(scope)
         .merge_headers(values(BAGGAGE))
         .map(|v| (BAGGAGE, Cow::Owned(v)))
 }
