@@ -429,18 +429,13 @@ impl Baggage {
                 return;
             }
             Storage::Flat(entries) => {
-                if let Some(entries) = Arc::get_mut(entries)
-                    && let Some(entry) = entries.iter_mut().find(|m| m.key.as_bytes() == key)
-                {
-                    *entry = member;
+                if let Some(index) = entries.iter().position(|m| m.key.as_bytes() == key) {
+                    Arc::make_mut(entries)[index] = member;
                     return;
                 }
                 if entries.len() <= 2 {
                     *entries = match entries.as_ref() {
-                        [a] if a.key.as_bytes() == key => Arc::from([member]),
                         [a] => Arc::from([a.clone(), member]),
-                        [a, b] if a.key.as_bytes() == key => Arc::from([member, b.clone()]),
-                        [a, b] if b.key.as_bytes() == key => Arc::from([a.clone(), member]),
                         [a, b] => Arc::from([a.clone(), b.clone(), member]),
                         _ => unreachable!(),
                     };
@@ -461,12 +456,14 @@ impl Baggage {
                 }
                 return;
             }
-            Storage::Delta(delta) => delta.depth,
+            Storage::Delta(delta) => {
+                if delta.depth == MAX_DEPTH || delta.base.find(key).is_some() {
+                    self.compact(std::iter::once(member));
+                    return;
+                }
+                delta.depth
+            }
         };
-        if depth == MAX_DEPTH || self.find(key).is_some() {
-            self.compact(std::iter::once(member));
-            return;
-        }
         let index = self.len();
         self.storage = Storage::Delta(Arc::new(Delta {
             base: std::mem::take(self),

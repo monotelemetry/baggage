@@ -17,6 +17,7 @@ use std::borrow::Cow;
 use scopes::Binding;
 use scopes::Key;
 use scopes::Scope;
+use scopes::ScopeGuard;
 
 use crate::BAGGAGE;
 use crate::Baggage;
@@ -39,6 +40,11 @@ impl Baggage {
     /// Reads the active snapshot, or an empty one outside a binding.
     pub fn current() -> Self {
         CURRENT.get().unwrap_or_default()
+    }
+
+    /// Shadows this key until the guard drops. Drop the guard before awaiting.
+    pub fn bind(self) -> ScopeGuard {
+        Binding::from(self).bind()
     }
 }
 

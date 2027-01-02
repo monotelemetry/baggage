@@ -14,6 +14,7 @@
 
 use baggage::Baggage;
 use baggage::propagation;
+use scopes::Key;
 use scopes::Scope;
 
 #[test]
@@ -45,4 +46,26 @@ fn combine_repeated_headers_without_a_local_binding() {
     let (_, header) = propagation::inject(&scope, |_| [b"a=1".as_slice(), b"b=2;flag"]).unwrap();
     assert_eq!(header, "a=1,b=2;flag");
     assert!(propagation::inject(&scope, |_| [header.as_bytes()]).is_none());
+}
+
+#[test]
+fn binding_a_derived_snapshot_preserves_other_keys_and_restores_properties() {
+    static REQUEST: Key<u32> = Key::new();
+    let _request = REQUEST.value(42).bind();
+    let _outer = Baggage::from_header("id=old;tag,region=west;local,job=1")
+        .unwrap()
+        .bind();
+    {
+        let _inner = Baggage::current().with("id", "new").bind();
+        let scope = Scope::current();
+        assert_eq!(scope.get(&REQUEST), Some(&42));
+        assert_eq!(
+            propagation::inject(&scope, |_| None).unwrap().1,
+            "id=new,region=west;local,job=1"
+        );
+    }
+    assert_eq!(
+        Baggage::current().to_header().unwrap(),
+        "id=old;tag,region=west;local,job=1"
+    );
 }
