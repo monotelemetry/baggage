@@ -106,7 +106,7 @@ fn displayed_values_preserve_utf8_across_multiple_writes() {
 
 #[test]
 fn merging_preserves_wire_metadata_and_equality_ignores_member_order() {
-    let mut bag = Baggage::from([("id", "1"), ("region", "eu")]);
+    let mut bag = Baggage::from_iter([("id", "1"), ("region", "eu")]);
     let other = Baggage::from_header("job=read;batch,id=2;opaque;label=,env=dev").unwrap();
     bag.extend_from(&other);
     assert_eq!(

@@ -30,7 +30,7 @@
 //! ```
 //! use baggage::Baggage;
 //!
-//! let request = Baggage::from([("request_id", "r-42")]);
+//! let request = Baggage::from_iter([("request_id", "r-42")]);
 //! let outgoing = request.clone().with("region", "west coast").to_header()?;
 //!
 //! assert_eq!(outgoing, "request_id=r-42,region=west%20coast");
@@ -601,16 +601,6 @@ impl Baggage {
     }
 }
 
-impl<K, V, const N: usize> From<[(K, V); N]> for Baggage
-where
-    K: Into<Cow<'static, str>>,
-    V: Into<Cow<'static, str>>,
-{
-    fn from(pairs: [(K, V); N]) -> Self {
-        pairs.into_iter().collect()
-    }
-}
-
 impl<K, V> FromIterator<(K, V)> for Baggage
 where
     K: Into<Cow<'static, str>>,
@@ -738,7 +728,7 @@ impl<'de> serde::Deserialize<'de> for Baggage {
 
 #[test]
 fn replacing_a_shared_value_releases_it_with_the_last_original_snapshot() {
-    let original = Baggage::from([("a", "1"), ("b", "2")]).with("secret", "x".repeat(1024));
+    let original = Baggage::from_iter([("a", "1"), ("b", "2")]).with("secret", "x".repeat(1024));
     let Text::Shared(secret) = &original.member_at(2).value else {
         unreachable!();
     };

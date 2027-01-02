@@ -17,7 +17,7 @@ use baggage::Baggage;
 use baggage::HeaderError;
 
 fn main() -> Result<(), HeaderError> {
-    let request = Baggage::from([("request_id", "r-42")]);
+    let request = Baggage::from_iter([("request_id", "r-42")]);
     let header = request.with("queue", "image jobs").to_header()?;
     assert_eq!(header, "request_id=r-42,queue=image%20jobs");
     Ok(())

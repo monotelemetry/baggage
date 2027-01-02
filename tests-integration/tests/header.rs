@@ -125,7 +125,7 @@ fn invalid_local_keys_cannot_introduce_header_fields_or_members() {
         "a\r\nx",
         "地区",
     ] {
-        let mut bag = Baggage::from([(key, "v")]);
+        let mut bag = Baggage::from_iter([(key, "v")]);
         assert_eq!(bag.get(key), Some("v"));
         assert_eq!(bag.to_header(), Err(HeaderError::InvalidKey));
         bag.remove(key);

@@ -139,7 +139,7 @@ impl Baggage {
     /// ```
     /// use baggage::Baggage;
     ///
-    /// let local = Baggage::from([("region", "east"), ("file_id", "F42")]);
+    /// let local = Baggage::from_iter([("region", "east"), ("file_id", "F42")]);
     /// let merged = local.merge_headers(["region=west;edge"]).unwrap();
     /// assert_eq!(merged, "region=west;edge,file_id=F42");
     /// assert_eq!(local.merge_headers([merged]), None);
