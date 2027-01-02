@@ -142,7 +142,6 @@ struct Delta {
     base: Baggage,
     member: Member,
     index: usize,
-    len: usize,
     depth: usize,
 }
 
@@ -396,7 +395,7 @@ impl Baggage {
         match &self.storage {
             Storage::Empty => 0,
             Storage::Flat(entries) => entries.len(),
-            Storage::Delta(delta) => delta.len,
+            Storage::Delta(delta) => delta.index + 1,
         }
     }
 
@@ -456,7 +455,6 @@ impl Baggage {
                     *delta = Arc::new(Delta {
                         base: delta.base.clone(),
                         index: delta.index,
-                        len: delta.len,
                         depth: delta.depth,
                         member,
                     });
@@ -465,17 +463,15 @@ impl Baggage {
             }
             Storage::Delta(delta) => delta.depth,
         };
-        if depth == MAX_DEPTH {
+        if depth == MAX_DEPTH || self.find(key).is_some() {
             self.compact(std::iter::once(member));
             return;
         }
-        let len = self.len();
-        let index = self.find(key).map_or(len, |(index, _)| index);
+        let index = self.len();
         self.storage = Storage::Delta(Arc::new(Delta {
             base: std::mem::take(self),
             member,
             index,
-            len: len.max(index + 1),
             depth: depth + 1,
         }));
     }
@@ -735,4 +731,17 @@ impl<'de> serde::Deserialize<'de> for Baggage {
 
         deserializer.deserialize_map(Visitor)
     }
+}
+
+#[test]
+fn replacing_a_shared_value_releases_it_with_the_last_original_snapshot() {
+    let original = Baggage::from([("a", "1"), ("b", "2")]).with("secret", "x".repeat(1024));
+    let Text::Shared(secret) = &original.member_at(2).value else {
+        unreachable!();
+    };
+    let previous = Arc::downgrade(secret);
+    let redacted = original.clone().with("d", "4").with("secret", "masked");
+    drop(original);
+    assert!(previous.upgrade().is_none());
+    assert_eq!(redacted.get("secret"), Some("masked"));
 }
