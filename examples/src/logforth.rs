@@ -36,7 +36,7 @@ impl Context for RequestContext {
 }
 
 fn main() {
-    let request = Baggage::from([("request_id", "r-42"), ("region", "eu")]);
+    let request = Baggage::from_iter([("request_id", "r-42"), ("region", "eu")]);
     let logger = LoggerBuilder::new()
         .context(RequestContext(request))
         .append(Stdout::new())

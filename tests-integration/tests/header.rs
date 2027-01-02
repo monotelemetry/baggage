@@ -125,7 +125,7 @@ fn invalid_local_keys_cannot_introduce_header_fields_or_members() {
         "a\r\nx",
         "地区",
     ] {
-        let mut bag = Baggage::from([(key, "v")]);
+        let mut bag = Baggage::from_iter([(key, "v")]);
         assert_eq!(bag.get(key), Some("v"));
         assert_eq!(bag.to_header(), Err(HeaderError::InvalidKey));
         bag.remove(key);
@@ -242,6 +242,11 @@ fn merge_leaves_existing_fields_untouched_when_the_merge_exceeds_either_limit() 
     let full = existing.to_header().unwrap();
     assert_eq!(bag.merge_headers([full.as_bytes()]), None);
 
+    let complete = existing.with("last", "64");
+    assert_eq!(
+        complete.merge_headers([""]),
+        Some(complete.to_header().unwrap())
+    );
     let duplicates = "x=1,".repeat(63) + "x=1";
     assert_eq!(bag.merge_headers([duplicates.as_bytes()]), None);
     let existing = format!("k={}", "a".repeat(baggage::MAX_BYTES - 6));

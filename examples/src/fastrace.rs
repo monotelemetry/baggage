@@ -23,7 +23,7 @@ use fastrace::collector::SpanContext;
 fn main() {
     fastrace::set_reporter(ConsoleReporter, Config::default());
 
-    let job = Baggage::from([("job_id", "j-42"), ("queue", "imports")]);
+    let job = Baggage::from_iter([("job_id", "j-42"), ("queue", "imports")]);
     {
         let span = Span::root("import", SpanContext::random());
         span.add_properties(|| {

@@ -24,7 +24,8 @@ const WITH_PROPERTIES: &str = "request_id=r-42;source=edge,region=eu;local,job=i
 
 fn main() {
     measure("spans/static", 120_000, || {
-        let request = Baggage::from([("request_id", "r-42"), ("region", "eu"), ("job", "import")]);
+        let request =
+            Baggage::from_iter([("request_id", "r-42"), ("region", "eu"), ("job", "import")]);
         collect_spans(&request);
     });
     for (name, header) in [

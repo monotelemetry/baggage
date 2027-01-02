@@ -28,7 +28,7 @@ A snapshot has one string value per case-sensitive key, in insertion order. Each
 ```rust
 use baggage::Baggage;
 
-let request = Baggage::from([("request_id", "007")]);
+let request = Baggage::from_iter([("request_id", "007")]);
 let lookup = request.clone().with("region", "west");
 assert_eq!(lookup.get("request_id"), Some("007"));
 assert_eq!(lookup.get("region"), Some("west"));

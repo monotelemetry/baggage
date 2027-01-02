@@ -19,6 +19,8 @@
 //!
 //! The optional `serde` feature serializes and deserializes string maps without wire properties.
 //! Reading or changing a snapshot does not require an active trace or an async runtime.
+//! With the `scopes` feature, use `scopes::Scope::bind(bag)` for a synchronous block. For async
+//! work, import `scopes::ScopedExt` and use `work().bind(bag).await`.
 //!
 //! Treat incoming values and their properties as untrusted. Select the fields that may be logged,
 //! attached to a span, or forwarded across a trust boundary. Nothing is exported automatically.
@@ -28,7 +30,7 @@
 //! ```
 //! use baggage::Baggage;
 //!
-//! let request = Baggage::from([("request_id", "r-42")]);
+//! let request = Baggage::from_iter([("request_id", "r-42")]);
 //! let outgoing = request.clone().with("region", "west coast").to_header()?;
 //!
 //! assert_eq!(outgoing, "request_id=r-42,region=west%20coast");
@@ -42,10 +44,9 @@ use std::fmt::Write;
 use std::sync::Arc;
 
 mod header;
+#[cfg(feature = "scopes")]
+mod scopes;
 
-#[cfg(feature = "propagation")]
-/// Receives and forwards Baggage through task-local scopes.
-pub mod propagation;
 pub use self::header::BAGGAGE;
 pub use self::header::HeaderError;
 pub use self::header::MAX_BYTES;
@@ -142,7 +143,6 @@ struct Delta {
     base: Baggage,
     member: Member,
     index: usize,
-    len: usize,
     depth: usize,
 }
 
@@ -224,8 +224,7 @@ impl Text {
     fn from_cow(cow: Cow<'static, str>) -> Self {
         match cow {
             Cow::Borrowed(s) => Self::Static(s),
-            Cow::Owned(s) if s.len() <= INLINE_CAP => Self::from_str(&s),
-            Cow::Owned(s) => Self::Shared(Arc::from(s)),
+            Cow::Owned(s) => Self::from_str(&s),
         }
     }
 
@@ -251,10 +250,15 @@ impl Text {
         write!(out, "{value}").expect("Display returned an error");
         if let Some(s) = out.shared {
             Self::Shared(s)
-        } else if out.spill.is_empty() {
-            Self::from_str(out.buffered())
-        } else {
+        } else if !out.spill.is_empty() {
             Self::Shared(Arc::from(out.spill))
+        } else if out.len <= INLINE_CAP {
+            Self::Inline {
+                len: out.len as u8,
+                buf: *out.buf.first_chunk().unwrap(),
+            }
+        } else {
+            Self::Shared(Arc::from(out.buffered()))
         }
     }
 
@@ -396,7 +400,7 @@ impl Baggage {
         match &self.storage {
             Storage::Empty => 0,
             Storage::Flat(entries) => entries.len(),
-            Storage::Delta(delta) => delta.len,
+            Storage::Delta(delta) => delta.index + 1,
         }
     }
 
@@ -430,18 +434,13 @@ impl Baggage {
                 return;
             }
             Storage::Flat(entries) => {
-                if let Some(entries) = Arc::get_mut(entries)
-                    && let Some(entry) = entries.iter_mut().find(|m| m.key.as_bytes() == key)
-                {
-                    *entry = member;
+                if let Some(index) = entries.iter().position(|m| m.key.as_bytes() == key) {
+                    Arc::make_mut(entries)[index] = member;
                     return;
                 }
                 if entries.len() <= 2 {
                     *entries = match entries.as_ref() {
-                        [a] if a.key.as_bytes() == key => Arc::from([member]),
                         [a] => Arc::from([a.clone(), member]),
-                        [a, b] if a.key.as_bytes() == key => Arc::from([member, b.clone()]),
-                        [a, b] if b.key.as_bytes() == key => Arc::from([a.clone(), member]),
                         [a, b] => Arc::from([a.clone(), b.clone(), member]),
                         _ => unreachable!(),
                     };
@@ -456,26 +455,25 @@ impl Baggage {
                     *delta = Arc::new(Delta {
                         base: delta.base.clone(),
                         index: delta.index,
-                        len: delta.len,
                         depth: delta.depth,
                         member,
                     });
                 }
                 return;
             }
-            Storage::Delta(delta) => delta.depth,
+            Storage::Delta(delta) => {
+                if delta.depth == MAX_DEPTH || delta.base.find(key).is_some() {
+                    self.compact(std::iter::once(member));
+                    return;
+                }
+                delta.depth
+            }
         };
-        if depth == MAX_DEPTH {
-            self.compact(std::iter::once(member));
-            return;
-        }
-        let len = self.len();
-        let index = self.find(key).map_or(len, |(index, _)| index);
+        let index = self.len();
         self.storage = Storage::Delta(Arc::new(Delta {
             base: std::mem::take(self),
             member,
             index,
-            len: len.max(index + 1),
             depth: depth + 1,
         }));
     }
@@ -571,18 +569,15 @@ impl Baggage {
 
     /// Keeps only the selected members, preserving their order and properties.
     pub fn retain(&mut self, mut keep: impl FnMut(&str, &str) -> bool) {
-        let mut selected = |i| {
-            let m = self.member_at(i);
-            keep(m.key.as_str(), m.value.as_str())
-        };
-        let Some(first_drop) = (0..self.len()).find(|&i| !selected(i)) else {
+        let Some(first_drop) = self.iter().position(|(key, value)| !keep(key, value)) else {
             return;
         };
         let mut kept = Vec::with_capacity(self.len() - 1);
         kept.extend((0..first_drop).map(|i| self.member_at(i).clone()));
         for i in first_drop + 1..self.len() {
-            if selected(i) {
-                kept.push(self.member_at(i).clone());
+            let member = self.member_at(i);
+            if keep(member.key.as_str(), member.value.as_str()) {
+                kept.push(member.clone());
             }
         }
         self.storage = if kept.is_empty() {
@@ -599,16 +594,6 @@ impl Baggage {
             index: 0,
             len: self.len(),
         }
-    }
-}
-
-impl<K, V, const N: usize> From<[(K, V); N]> for Baggage
-where
-    K: Into<Cow<'static, str>>,
-    V: Into<Cow<'static, str>>,
-{
-    fn from(pairs: [(K, V); N]) -> Self {
-        pairs.into_iter().collect()
     }
 }
 
@@ -695,10 +680,6 @@ impl<'de> serde::Deserialize<'de> for Text {
             fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Text, E> {
                 Ok(Text::from_str(v))
             }
-
-            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Text, E> {
-                Ok(Text::from_cow(Cow::Owned(v)))
-            }
         }
 
         deserializer.deserialize_string(Visitor)
@@ -735,4 +716,17 @@ impl<'de> serde::Deserialize<'de> for Baggage {
 
         deserializer.deserialize_map(Visitor)
     }
+}
+
+#[test]
+fn replacing_a_shared_value_releases_it_with_the_last_original_snapshot() {
+    let original = Baggage::from_iter([("a", "1"), ("b", "2")]).with("secret", "x".repeat(1024));
+    let Text::Shared(secret) = &original.member_at(2).value else {
+        unreachable!();
+    };
+    let previous = Arc::downgrade(secret);
+    let redacted = original.clone().with("d", "4").with("secret", "masked");
+    drop(original);
+    assert!(previous.upgrade().is_none());
+    assert_eq!(redacted.get("secret"), Some("masked"));
 }
