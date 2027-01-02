@@ -17,7 +17,6 @@ use std::borrow::Cow;
 use scopes::Binding;
 use scopes::Key;
 use scopes::Scope;
-use scopes::ScopeGuard;
 
 use crate::BAGGAGE;
 use crate::Baggage;
@@ -31,6 +30,9 @@ impl From<Baggage> for Binding {
 }
 
 impl Baggage {
+    /// Hides inherited baggage while preserving other scope bindings.
+    pub const UNSET: Binding = CURRENT.unset();
+
     /// Borrows the snapshot in this scope, or an empty one outside a binding.
     pub fn from_scope(scope: &Scope) -> &Self {
         static EMPTY: Baggage = Baggage::new();
@@ -38,13 +40,28 @@ impl Baggage {
     }
 
     /// Reads the active snapshot, or an empty one outside a binding.
+    ///
+    /// Use `scopes::Scope::bind` for a synchronous block. Drop the guard before awaiting.
+    /// For async work, import `scopes::ScopedExt` and call `bind` on the future.
+    /// Each poll uses the supplied snapshot and restores the caller's Baggage on return.
+    ///
+    /// ```
+    /// use baggage::Baggage;
+    /// use scopes::ScopedExt;
+    ///
+    /// # let example = async {
+    /// let bag = Baggage::current().with("request_id", "r-42");
+    /// let work = async { Baggage::current() };
+    /// let seen = work.bind(bag).await;
+    ///
+    /// assert_eq!(seen.get("request_id"), Some("r-42"));
+    /// assert_eq!(Baggage::current().get("request_id"), None);
+    /// # };
+    /// # let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    /// # assert!(std::future::Future::poll(std::pin::pin!(example), &mut cx).is_ready());
+    /// ```
     pub fn current() -> Self {
         CURRENT.get().unwrap_or_default()
-    }
-
-    /// Shadows this key until the guard drops. Drop the guard before awaiting.
-    pub fn bind(self) -> ScopeGuard {
-        Binding::from(self).bind()
     }
 }
 

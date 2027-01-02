@@ -51,18 +51,22 @@ fn combine_repeated_headers_without_a_local_binding() {
 #[test]
 fn binding_a_derived_snapshot_preserves_other_keys_and_restores_properties() {
     static REQUEST: Key<u32> = Key::new();
-    let _request = REQUEST.value(42).bind();
-    let _outer = Baggage::from_header("id=old;tag,region=west;local,job=1")
-        .unwrap()
-        .bind();
+    let _request = Scope::bind(REQUEST.value(42));
+    let _outer = Scope::bind(Baggage::from_header("id=old;tag,region=west;local,job=1").unwrap());
     {
-        let _inner = Baggage::current().with("id", "new").bind();
+        let _inner = Scope::bind(Baggage::current().with("id", "new"));
         let scope = Scope::current();
         assert_eq!(scope.get(&REQUEST), Some(&42));
         assert_eq!(
             propagation::inject(&scope, |_| None).unwrap().1,
             "id=new,region=west;local,job=1"
         );
+    }
+    {
+        let _clear = Scope::bind(Baggage::UNSET);
+        assert!(Baggage::current().is_empty());
+        assert!(propagation::inject(&Scope::current(), |_| None).is_none());
+        assert_eq!(REQUEST.get(), Some(42));
     }
     assert_eq!(
         Baggage::current().to_header().unwrap(),

@@ -19,6 +19,8 @@
 //!
 //! The optional `serde` feature serializes and deserializes string maps without wire properties.
 //! Reading or changing a snapshot does not require an active trace or an async runtime.
+//! With `propagation`, use `scopes::Scope::bind(bag)` for a synchronous block. For async work,
+//! import `scopes::ScopedExt` and use `work().bind(bag).await`.
 //!
 //! Treat incoming values and their properties as untrusted. Select the fields that may be logged,
 //! attached to a span, or forwarded across a trust boundary. Nothing is exported automatically.

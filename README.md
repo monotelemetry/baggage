@@ -24,11 +24,20 @@ fn main() -> Result<(), HeaderError> {
 }
 ```
 
-Enable `propagation` to bind a snapshot with `scope.with(baggage)`. Use `Baggage::from_scope(&scope)` to borrow it or `Baggage::current()` to capture the active snapshot. Transport adapters can use `propagation::receive` and `propagation::inject`. All participants must share one version of `baggage` and `scopes`.
-
 Enable the optional `serde` feature to serialize and deserialize string key-value maps without wire properties.
 
 See the [design](DESIGN.md) for typed local fields, task and service boundaries, and how to select separate fields for logs, spans and outgoing requests.
+
+## Scoped bindings
+
+Enable `propagation` and use the same versions of `baggage` and `scopes` across the application. To add an ID while keeping the current fields, use `let bag = Baggage::current().with("request_id", "r-42");`.
+
+- In synchronous code, use `let _guard = scopes::Scope::bind(bag);` and drop the guard before awaiting.
+- In async code, import `scopes::ScopedExt` and use `work().bind(bag).await`. Each poll uses the supplied Baggage and inherits the caller's other bindings.
+- To keep the binding in a new scope, use `let request = scope.with(bag);` and borrow the snapshot with `Baggage::from_scope(&request)`.
+- To hide inherited baggage for one task, use `work().bind(Baggage::UNSET).await`. Other bindings stay active.
+
+Transport adapters can use `propagation::receive` and `propagation::inject` to read and write headers.
 
 ## HTTP headers
 
