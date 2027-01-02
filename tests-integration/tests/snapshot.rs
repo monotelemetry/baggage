@@ -90,14 +90,18 @@ fn branches_keep_their_own_replacements_and_properties() {
 
 #[test]
 fn displayed_values_preserve_utf8_across_multiple_writes() {
-    let large = "界".repeat(86);
-    let bag = Baggage::new()
-        .with("single", &large)
-        .with("prefix", format_args!("a{large}"))
-        .with("suffix", format_args!("{large}b"));
-    assert_eq!(bag.get("single"), Some(large.as_str()));
-    assert_eq!(bag.get("prefix").unwrap(), format!("a{large}"));
-    assert_eq!(bag.get("suffix").unwrap(), format!("{large}b"));
+    for count in [0, 1, 7, 8, 85, 86] {
+        let value = "界".repeat(count);
+        let bag = Baggage::new()
+            .with("single", &value)
+            .with("prefix", format_args!("a{value}"))
+            .with("suffix", format_args!("{value}b"))
+            .with("wrapped", format_args!("a{value}b"));
+        assert_eq!(bag.get("single"), Some(value.as_str()));
+        assert_eq!(bag.get("prefix").unwrap(), format!("a{value}"));
+        assert_eq!(bag.get("suffix").unwrap(), format!("{value}b"));
+        assert_eq!(bag.get("wrapped").unwrap(), format!("a{value}b"));
+    }
 }
 
 #[test]

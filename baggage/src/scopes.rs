@@ -58,6 +58,7 @@ impl Baggage {
     /// # let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     /// # assert!(std::future::Future::poll(std::pin::pin!(example), &mut cx).is_ready());
     /// ```
+    #[inline]
     pub fn current() -> Option<Self> {
         CURRENT.get()
     }

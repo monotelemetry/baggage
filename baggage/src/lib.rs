@@ -251,10 +251,15 @@ impl Text {
         write!(out, "{value}").expect("Display returned an error");
         if let Some(s) = out.shared {
             Self::Shared(s)
-        } else if out.spill.is_empty() {
-            Self::from_str(out.buffered())
-        } else {
+        } else if !out.spill.is_empty() {
             Self::Shared(Arc::from(out.spill))
+        } else if out.len <= INLINE_CAP {
+            Self::Inline {
+                len: out.len as u8,
+                buf: *out.buf.first_chunk().unwrap(),
+            }
+        } else {
+            Self::Shared(Arc::from(out.buffered()))
         }
     }
 
