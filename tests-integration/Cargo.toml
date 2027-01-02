@@ -21,7 +21,7 @@ rust-version.workspace = true
 
 [dev-dependencies]
 scopes = { workspace = true }
-baggage = { workspace = true, features = ["propagation", "serde"] }
+baggage = { workspace = true, features = ["scopes", "serde"] }
 serde_json = { workspace = true }
 
 [lints]

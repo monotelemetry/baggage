@@ -30,14 +30,14 @@ See the [design](DESIGN.md) for typed local fields, task and service boundaries,
 
 ## Scoped bindings
 
-Enable `propagation` and use the same versions of `baggage` and `scopes` across the application. To add an ID while keeping the current fields, use `let bag = Baggage::current().with("request_id", "r-42");`.
+Enable the `scopes` feature and use the same versions of `baggage` and `scopes` across the application. To add an ID while keeping the current fields, use `let bag = Baggage::current().with("request_id", "r-42");`.
 
 - In synchronous code, use `let _guard = scopes::Scope::bind(bag);` and drop the guard before awaiting.
 - In async code, import `scopes::ScopedExt` and use `work().bind(bag).await`. Each poll uses the supplied Baggage and inherits the caller's other bindings.
 - To keep the binding in a new scope, use `let request = scope.with(bag);` and borrow the snapshot with `Baggage::from_scope(&request)`.
 - To hide inherited baggage for one task, use `work().bind(Baggage::UNSET).await`. Other bindings stay active.
 
-Transport adapters can use `propagation::receive` and `propagation::inject` to read and write headers.
+For custom transports, use [`propagation::Protocols`](https://github.com/monotelemetry/propagation) to receive and inject headers.
 
 ## HTTP headers
 
