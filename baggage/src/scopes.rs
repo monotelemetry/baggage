@@ -30,13 +30,12 @@ impl Baggage {
     /// Hides inherited baggage while preserving other scope bindings.
     pub const UNSET: Binding = CURRENT.unset();
 
-    /// Borrows the snapshot in this scope, or an empty one outside a binding.
-    pub fn from_scope(scope: &Scope) -> &Self {
-        static EMPTY: Baggage = Baggage::new();
-        scope.get(&CURRENT).unwrap_or(&EMPTY)
+    /// Borrows the baggage in this scope, if present.
+    pub fn from_scope(scope: &Scope) -> Option<&Self> {
+        scope.get(&CURRENT)
     }
 
-    /// Reads the active snapshot, or an empty one outside a binding.
+    /// Clones the active baggage, if present.
     ///
     /// Use `scopes::Scope::bind` for a synchronous block. Drop the guard before awaiting.
     /// For async work, import `scopes::ScopedExt` and call `bind` on the future.
@@ -47,17 +46,19 @@ impl Baggage {
     /// use scopes::ScopedExt;
     ///
     /// # let example = async {
-    /// let bag = Baggage::current().with("request_id", "r-42");
+    /// let bag = Baggage::current()
+    ///     .unwrap_or_default()
+    ///     .with("request_id", "r-42");
     /// let work = async { Baggage::current() };
     /// let seen = work.bind(bag).await;
     ///
-    /// assert_eq!(seen.get("request_id"), Some("r-42"));
-    /// assert_eq!(Baggage::current().get("request_id"), None);
+    /// assert_eq!(seen.unwrap().get("request_id"), Some("r-42"));
+    /// assert!(Baggage::current().is_none());
     /// # };
     /// # let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     /// # assert!(std::future::Future::poll(std::pin::pin!(example), &mut cx).is_ready());
     /// ```
-    pub fn current() -> Self {
-        CURRENT.get().unwrap_or_default()
+    pub fn current() -> Option<Self> {
+        CURRENT.get()
     }
 }
