@@ -29,13 +29,13 @@ impl From<Baggage> for Binding {
     }
 }
 
-impl From<&Scope> for Baggage {
-    fn from(scope: &Scope) -> Self {
-        scope.get(&CURRENT).cloned().unwrap_or_default()
-    }
-}
-
 impl Baggage {
+    /// Borrows the snapshot in this scope, or an empty one outside a binding.
+    pub fn from_scope(scope: &Scope) -> &Self {
+        static EMPTY: Baggage = Baggage::new();
+        scope.get(&CURRENT).unwrap_or(&EMPTY)
+    }
+
     /// Reads the active snapshot, or an empty one outside a binding.
     pub fn current() -> Self {
         CURRENT.get().unwrap_or_default()
@@ -50,11 +50,12 @@ where
     let Ok(mut incoming) = Baggage::extract(values(BAGGAGE)) else {
         return base.clone();
     };
-    let mut local = Baggage::from(base);
+    let local = Baggage::from_scope(base);
     incoming.retain(|k, _| local.get(k).is_none());
     if incoming.is_empty() {
         return base.clone();
     }
+    let mut local = local.clone();
     local.extend_from(&incoming);
     base.with(local)
 }
@@ -67,7 +68,7 @@ pub fn inject<'a, 's, I>(
 where
     I: IntoIterator<Item = &'a [u8]>,
 {
-    Baggage::from(scope)
+    Baggage::from_scope(scope)
         .merge_headers(values(BAGGAGE))
         .map(|v| (BAGGAGE, Cow::Owned(v)))
 }

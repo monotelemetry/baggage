@@ -24,7 +24,7 @@ fn main() -> Result<(), HeaderError> {
 }
 ```
 
-Enable `propagation` to bind snapshots to `scopes`, read `Baggage::current()` and use `propagation::receive` and `propagation::inject` in an adapter. All participants must share one version of `baggage` and `scopes`.
+Enable `propagation` to bind a snapshot with `scope.with(baggage)`. Use `Baggage::from_scope(&scope)` to borrow it or `Baggage::current()` to capture the active snapshot. Transport adapters can use `propagation::receive` and `propagation::inject`. All participants must share one version of `baggage` and `scopes`.
 
 Enable the optional `serde` feature to serialize and deserialize string key-value maps without wire properties.
 
