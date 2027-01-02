@@ -301,7 +301,7 @@ checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 [[package]]
 name = "scopes"
 version = "0.0.2"
-source = "git+https://github.com/monotelemetry/scopes?rev=7953f4879c0bdda5efbc57c6b07ec98c0e482ef0#7953f4879c0bdda5efbc57c6b07ec98c0e482ef0"
+source = "git+https://github.com/monotelemetry/scopes?rev=50d7887d1d615abdbed2b13fb8d3aba22343e96d#50d7887d1d615abdbed2b13fb8d3aba22343e96d"
 
 [[package]]
 name = "serde"

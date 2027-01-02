@@ -242,6 +242,11 @@ fn merge_leaves_existing_fields_untouched_when_the_merge_exceeds_either_limit() 
     let full = existing.to_header().unwrap();
     assert_eq!(bag.merge_headers([full.as_bytes()]), None);
 
+    let complete = existing.with("last", "64");
+    assert_eq!(
+        complete.merge_headers([""]),
+        Some(complete.to_header().unwrap())
+    );
     let duplicates = "x=1,".repeat(63) + "x=1";
     assert_eq!(bag.merge_headers([duplicates.as_bytes()]), None);
     let existing = format!("k={}", "a".repeat(baggage::MAX_BYTES - 6));

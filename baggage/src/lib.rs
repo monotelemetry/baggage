@@ -224,8 +224,7 @@ impl Text {
     fn from_cow(cow: Cow<'static, str>) -> Self {
         match cow {
             Cow::Borrowed(s) => Self::Static(s),
-            Cow::Owned(s) if s.len() <= INLINE_CAP => Self::from_str(&s),
-            Cow::Owned(s) => Self::Shared(Arc::from(s)),
+            Cow::Owned(s) => Self::from_str(&s),
         }
     }
 
@@ -570,18 +569,15 @@ impl Baggage {
 
     /// Keeps only the selected members, preserving their order and properties.
     pub fn retain(&mut self, mut keep: impl FnMut(&str, &str) -> bool) {
-        let mut selected = |i| {
-            let m = self.member_at(i);
-            keep(m.key.as_str(), m.value.as_str())
-        };
-        let Some(first_drop) = (0..self.len()).find(|&i| !selected(i)) else {
+        let Some(first_drop) = self.iter().position(|(key, value)| !keep(key, value)) else {
             return;
         };
         let mut kept = Vec::with_capacity(self.len() - 1);
         kept.extend((0..first_drop).map(|i| self.member_at(i).clone()));
         for i in first_drop + 1..self.len() {
-            if selected(i) {
-                kept.push(self.member_at(i).clone());
+            let member = self.member_at(i);
+            if keep(member.key.as_str(), member.value.as_str()) {
+                kept.push(member.clone());
             }
         }
         self.storage = if kept.is_empty() {
@@ -683,10 +679,6 @@ impl<'de> serde::Deserialize<'de> for Text {
 
             fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Text, E> {
                 Ok(Text::from_str(v))
-            }
-
-            fn visit_string<E: serde::de::Error>(self, v: String) -> Result<Text, E> {
-                Ok(Text::from_cow(Cow::Owned(v)))
             }
         }
 

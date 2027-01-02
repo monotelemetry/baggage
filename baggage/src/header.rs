@@ -86,6 +86,13 @@ impl Baggage {
     pub fn extract(
         values: impl IntoIterator<Item = impl AsRef<[u8]>>,
     ) -> Result<Self, HeaderError> {
+        let (baggage, _) = Self::extract_counted(values)?;
+        Ok(baggage)
+    }
+
+    fn extract_counted(
+        values: impl IntoIterator<Item = impl AsRef<[u8]>>,
+    ) -> Result<(Self, usize), HeaderError> {
         let mut builder = Builder::new();
         let mut bytes = 0;
         let mut members = 0;
@@ -107,7 +114,7 @@ impl Baggage {
                 }
             }
         }
-        Ok(builder.finish())
+        Ok((builder.finish(), members))
     }
 
     /// Encodes the complete snapshot as a `baggage` field value in insertion order.
@@ -166,12 +173,8 @@ impl Baggage {
             }
             out.push_str(str::from_utf8(field).ok()?);
         }
-        let existing = Self::from_header(&out).ok()?;
-        let mut count = if out.is_empty() {
-            0
-        } else {
-            out.split(',').count()
-        };
+        let (existing, mut count) =
+            Self::extract_counted((!out.is_empty()).then_some(&out)).ok()?;
         let original_len = out.len();
         for i in 0..self.len() {
             let member = self.member_at(i);
@@ -205,7 +208,7 @@ fn parse_member(raw: &str) -> Option<Member> {
     let mut parts = raw.split(';');
     let (key, value) = parts.next()?.split_once('=')?;
     let key = parse_key(key)?;
-    let value = decode_text(value)?;
+    let value = Text::from_str(&decode(value)?);
     let mut properties = Vec::new();
     for property in parts {
         properties.push(match property.split_once('=') {
@@ -233,10 +236,6 @@ fn is_token(key: &str) -> bool {
 
 fn is_literal(byte: u8) -> bool {
     byte.is_ascii_graphic() && !matches!(byte, b'"' | b',' | b';' | b'\\' | b'%')
-}
-
-fn decode_text(raw: &str) -> Option<Text> {
-    Some(Text::from_str(&decode(raw)?))
 }
 
 fn decode(raw: &str) -> Option<Cow<'_, str>> {

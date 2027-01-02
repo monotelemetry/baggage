@@ -28,6 +28,8 @@ impl From<Baggage> for Binding {
 
 impl Baggage {
     /// Hides inherited baggage while preserving other scope bindings.
+    /// Both `current()` and `from_scope()` return `None` for this binding.
+    /// Binding `Baggage::new()` instead returns `Some` with an empty snapshot.
     pub const UNSET: Binding = CURRENT.unset();
 
     /// Borrows the baggage in this scope, if present.
